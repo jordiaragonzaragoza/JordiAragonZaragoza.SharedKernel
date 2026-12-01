@@ -7,6 +7,7 @@ namespace JordiAragonZaragoza.SharedKernel.Infrastructure.EventStore.KurrentDb.S
     using Ardalis.Result;
     using Grpc.Core;
     using JordiAragonZaragoza.SharedKernel.Application.Contracts;
+    using JordiAragonZaragoza.SharedKernel.Application.Contracts.Exceptions;
     using JordiAragonZaragoza.SharedKernel.Application.Contracts.Interfaces;
     using JordiAragonZaragoza.SharedKernel.Domain.Contracts.Interfaces;
     using JordiAragonZaragoza.SharedKernel.Infrastructure.Contracts;
@@ -168,6 +169,20 @@ namespace JordiAragonZaragoza.SharedKernel.Infrastructure.EventStore.KurrentDb.S
         {
             return resolvedEvent.Event.EventType.StartsWith('$');
         }
+
+        /// <summary>
+        /// Decides what to do with an event whose processing failed. A command dispatched by a reaction that
+        /// finished with a permanent failure (invalid input, forbidden) can never succeed with the same input:
+        /// the event is parked at once so it can be inspected. Anything else (infrastructure errors, concurrency
+        /// conflicts, not found, which may be an ordering race between competing consumers) is retried; the
+        /// server parks the event automatically after MaxRetryCount attempts.
+        /// </summary>
+        /// <param name="exception">The exception that made the processing fail.</param>
+        /// <returns>The NAK action to send.</returns>
+        private static PersistentSubscriptionNakEventAction ResolveNakAction(Exception exception)
+            => exception.GetBaseException() is CommandFailedException { IsPermanent: true }
+                ? PersistentSubscriptionNakEventAction.Park
+                : PersistentSubscriptionNakEventAction.Retry;
 
         /// <summary>
         /// Establishes the initial connection to the persistent subscription group.
@@ -369,7 +384,14 @@ namespace JordiAragonZaragoza.SharedKernel.Infrastructure.EventStore.KurrentDb.S
                 var executionContextService = scope.ServiceProvider.GetRequiredService<IExecutionContextService>();
 
                 var causationId = resolvedEvent.Event.EventId.ToGuid();
-                var executionContext = metadata?.ToProcessingExecutionContext(causationId);
+
+                // The actor, the correlation and the scope are propagated from the original event (who
+                // is doing it and for whom), but the executor is THIS worker: what runs the action now.
+                // Commands marked [SystemInitiated] are only accepted under a Worker executor.
+                var executionContext = metadata?.ToProcessingExecutionContext(
+                    causationId,
+                    this.serviceIdentityProvider.GetName(),
+                    ExecutorType.Worker);
                 if (executionContext is null)
                 {
                     this.logger.LogDebug(
@@ -417,19 +439,23 @@ namespace JordiAragonZaragoza.SharedKernel.Infrastructure.EventStore.KurrentDb.S
         #pragma warning disable CA1031
             catch (Exception ex)
             {
+                // Permanent failures can never succeed with the same input: park them at once instead of burning
+                // retries. Everything else is retried; the server parks the event automatically after
+                // MaxRetryCount attempts, preventing infinite loops.
+                var nakAction = ResolveNakAction(ex);
+
                 this.logger.LogError(
                     ex,
-                    "Error processing event {EventType} from group '{GroupName}' (retry count: {RetryCount}): {ExceptionMessage}",
+                    "Error processing event {EventType} from group '{GroupName}' (retry count: {RetryCount}, action: {NakAction}): {ExceptionMessage}",
                     resolvedEvent.Event.EventType,
                     this.GroupName,
                     retryCount,
+                    nakAction,
                     ex.Message);
 
-                // NACK with Retry. The server tracks the retry count and parks the event
-                // automatically after MaxRetryCount attempts, preventing infinite loops.
                 try
                 {
-                    await subscription.Nack(PersistentSubscriptionNakEventAction.Retry, ex.Message, resolvedEvent);
+                    await subscription.Nack(nakAction, ex.Message, resolvedEvent);
                 }
                 catch (Exception nackEx)
                 {

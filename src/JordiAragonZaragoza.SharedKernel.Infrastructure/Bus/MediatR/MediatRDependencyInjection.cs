@@ -1,4 +1,4 @@
-﻿namespace JordiAragonZaragoza.SharedKernel.Infrastructure.Bus.MediatR
+namespace JordiAragonZaragoza.SharedKernel.Infrastructure.Bus.MediatR
 {
     using global::MediatR;
     using JordiAragonZaragoza.SharedKernel.Infrastructure.Bus.MediatR.Behaviours;
@@ -17,6 +17,7 @@
                 options.AddOpenRequestPreProcessor(typeof(LoggerBehaviour<>));
                 options.AddOpenBehavior(typeof(CommandActivityBehavior<,>));
                 options.AddOpenBehavior(typeof(ExceptionHandlerPipelineBehaviour<,>));
+                options.AddOpenBehavior(typeof(ReactorFailureBehaviour<,>));
                 options.AddOpenBehavior(typeof(UnitOfWorkBehaviour<,>));
                 options.AddOpenBehavior(typeof(AuthorizationBehaviour<,>));
                 options.AddOpenBehavior(typeof(ValidationBehaviour<,>));

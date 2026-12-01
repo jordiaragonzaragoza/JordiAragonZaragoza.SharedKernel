@@ -1,22 +1,29 @@
-﻿namespace JordiAragonZaragoza.SharedKernel.Application.Pipelines
+namespace JordiAragonZaragoza.SharedKernel.Application.Pipelines
 {
     using System;
     using System.Collections.Generic;
     using System.Reflection;
     using System.Threading;
     using System.Threading.Tasks;
+    using Ardalis.Result;
     using JordiAragonZaragoza.SharedKernel.Application.Contracts.Interfaces;
     using JordiAragonZaragoza.SharedKernel.Domain.Exceptions;
-    using Ardalis.Result;
+    using Microsoft.Extensions.Logging;
 
     public class RequestUnitOfWorkService : IRequestUnitOfWorkService
     {
         private readonly IUnitOfWork unitOfWork;
+        private readonly IExecutionContextService executionContextService;
+        private readonly ILogger<RequestUnitOfWorkService> logger;
 
         public RequestUnitOfWorkService(
-            IUnitOfWork unitOfWork)
+            IUnitOfWork unitOfWork,
+            IExecutionContextService executionContextService,
+            ILogger<RequestUnitOfWorkService> logger)
         {
             this.unitOfWork = unitOfWork ?? throw new ArgumentNullException(nameof(unitOfWork));
+            this.executionContextService = executionContextService ?? throw new ArgumentNullException(nameof(executionContextService));
+            this.logger = logger ?? throw new ArgumentNullException(nameof(logger));
         }
 
         public async Task<TResponse> HandleWithTransactionAsync<TResponse>(
@@ -32,6 +39,8 @@
             }
             catch (NotFoundException notFoundException)
             {
+                this.LogConvertedException<TResponse>(notFoundException, ResultStatus.NotFound);
+
                 var resultType = typeof(Result);
                 if (typeof(TResponse).IsGenericType && typeof(TResponse).GetGenericTypeDefinition() == typeof(Result<>))
                 {
@@ -49,6 +58,8 @@
             }
             catch (BusinessRuleValidationException businessRuleValidationException)
             {
+                this.LogConvertedException<TResponse>(businessRuleValidationException, ResultStatus.Invalid);
+
                 var errors = new List<ValidationError>()
                 {
                     new()
@@ -68,6 +79,23 @@
 
                 return (TResponse)result;
             }
+        }
+
+        // The exception is turned into a result, so nothing else would record it. The stack trace is not needed:
+        // these are expected domain outcomes, not unexpected failures (those go to the exception handler behaviour).
+        private void LogConvertedException<TResponse>(Exception exception, ResultStatus status)
+        {
+            var context = this.executionContextService.CurrentContext;
+
+            this.logger.LogInformation(
+                "{ExceptionType} converted into a {Status} result for {ResponseType}: {Message}. Actor {ActorId}, executor {ExecutorType}, causation {CausationId}.",
+                exception.GetType().Name,
+                status,
+                typeof(TResponse).Name,
+                exception.Message,
+                context?.ActorId,
+                context?.ExecutorType.Name,
+                context?.CausationId);
         }
     }
 }

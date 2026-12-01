@@ -22,8 +22,6 @@
 	</ItemGroup>
 	<ItemGroup>
 	  <ProjectReference Include="..\..\..\src\JordiAragonZaragoza.SharedKernel.Application\JordiAragonZaragoza.SharedKernel.Application.csproj" />
-	</ItemGroup>
-	<ItemGroup>
-	  <Folder Include="Application/Contracts/" />
+	  <ProjectReference Include="..\..\..\src\JordiAragonZaragoza.SharedKernel.Infrastructure.EventStore\JordiAragonZaragoza.SharedKernel.Infrastructure.EventStore.csproj" />
 	</ItemGroup>
 </Project>

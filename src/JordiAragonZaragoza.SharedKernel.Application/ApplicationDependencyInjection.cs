@@ -11,6 +11,7 @@
             services.AddTransient<IRequestLoggerService, RequestLoggerService>();
             services.AddTransient(typeof(IRequestCommandActivityService<>), typeof(RequestCommandActivityService<>));
             services.AddTransient<IRequestExceptionHandlerService, RequestExceptionHandlerService>();
+            services.AddTransient(typeof(IRequestReactorFailureService<>), typeof(RequestReactorFailureService<>));
             services.AddTransient<IRequestUnitOfWorkService, RequestUnitOfWorkService>();
             services.AddTransient(typeof(IRequestAuthorizationService<>), typeof(RequestAuthorizationService<>));
             services.AddTransient(typeof(IRequestValidationService<>), typeof(RequestValidationService<>));

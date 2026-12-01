@@ -4,6 +4,21 @@
         <name>JordiAragonZaragoza.SharedKernel.Application.Contracts</name>
     </assembly>
     <members>
+        <member name="T:JordiAragonZaragoza.SharedKernel.Application.Contracts.Exceptions.CommandFailedException">
+            <summary>
+            Thrown when a command dispatched by a reactor (a reaction to an event) finishes with a failed result.
+            Inside a reactor a failed result can not be returned to anyone: it must surface as an error so the
+            event is NOT acknowledged silently.
+            </summary>
+        </member>
+        <member name="P:JordiAragonZaragoza.SharedKernel.Application.Contracts.Exceptions.CommandFailedException.IsPermanent">
+            <summary>
+            Gets a value indicating whether retrying with the same input can never succeed: invalid input
+            (validation or business rule) and forbidden or unauthorized access are deterministic.
+            Any other status (not found, conflict, error...) may be transient, for instance when the data the
+            reaction needs has not been created or projected yet by another competing consumer.
+            </summary>
+        </member>
         <member name="F:JordiAragonZaragoza.SharedKernel.Application.Contracts.Interfaces.ActorType.User">
             <summary>
             When a human user initiates the action or when it is the result of an event propagated from a user action.

@@ -42,6 +42,20 @@
             <param name="cancellationToken">Cancellation token.</param>
             <returns>An awaitable task.</returns>
         </member>
+        <member name="T:JordiAragonZaragoza.SharedKernel.Infrastructure.Bus.MediatR.Behaviours.ReactorFailureBehaviour`2">
+            <summary>
+            Inside a reactor (a worker reacting to an event) nobody can receive a failed result: the policy that
+            dispatched the command would ignore it and the event would be acknowledged, losing the reaction silently.
+            This behaviour turns a failed result into a <see cref="T:JordiAragonZaragoza.SharedKernel.Application.Contracts.Exceptions.CommandFailedException"/> so the subscription can
+            NACK the event (retry or park). It does nothing for API requests nor for scheduled jobs.
+            <para>
+            It must be registered OUTSIDE the unit of work behaviour (to see the results that it builds from
+            NotFound and business rule exceptions) and INSIDE the exception handler behaviour (so the failure is logged).
+            </para>
+            </summary>
+            <typeparam name="TRequest">The command type.</typeparam>
+            <typeparam name="TResponse">The result type.</typeparam>
+        </member>
         <member name="T:JordiAragonZaragoza.SharedKernel.Infrastructure.Bus.MediatR.Behaviours.ResultFactoryHelper">
             <summary>
             Helper to create TResponse instances from ResultStatus and error messages,

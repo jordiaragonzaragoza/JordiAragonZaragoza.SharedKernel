@@ -10,7 +10,10 @@ namespace JordiAragonZaragoza.SharedKernel.UnitTests.Application.Pipelines
     using JordiAragonZaragoza.SharedKernel.Application.Attributes;
     using JordiAragonZaragoza.SharedKernel.Application.Contracts.Interfaces;
     using JordiAragonZaragoza.SharedKernel.Application.Pipelines;
+    using Microsoft.Extensions.Logging.Abstractions;
     using Xunit;
+
+    using ExecutionContext = JordiAragonZaragoza.SharedKernel.Application.Contracts.Interfaces.ExecutionContext;
 
     public sealed class RequestAuthorizationServiceTests
     {
@@ -18,7 +21,7 @@ namespace JordiAragonZaragoza.SharedKernel.UnitTests.Application.Pipelines
         public async Task TryAuthorizeAsync_WhenRolesInOneAttribute_ShouldBeAlternativesOfOneRequirement()
         {
             var authorization = new CapturingAuthorizationService();
-            var sut = new RequestAuthorizationService<SingleAttributeRequest>(authorization);
+            var sut = CreateSut<SingleAttributeRequest>(authorization);
 
             await sut.TryAuthorizeAsync(new SingleAttributeRequest());
 
@@ -32,7 +35,7 @@ namespace JordiAragonZaragoza.SharedKernel.UnitTests.Application.Pipelines
         public async Task TryAuthorizeAsync_WhenSeveralAttributes_ShouldProduceOneRequirementEach()
         {
             var authorization = new CapturingAuthorizationService();
-            var sut = new RequestAuthorizationService<TwoAttributesRequest>(authorization);
+            var sut = CreateSut<TwoAttributesRequest>(authorization);
 
             await sut.TryAuthorizeAsync(new TwoAttributesRequest());
 
@@ -45,7 +48,7 @@ namespace JordiAragonZaragoza.SharedKernel.UnitTests.Application.Pipelines
         public async Task TryAuthorizeAsync_WhenNoAttribute_ShouldSucceedWithoutCallingTheService()
         {
             var authorization = new CapturingAuthorizationService();
-            var sut = new RequestAuthorizationService<NoAttributeRequest>(authorization);
+            var sut = CreateSut<NoAttributeRequest>(authorization);
 
             var result = await sut.TryAuthorizeAsync(new NoAttributeRequest());
 
@@ -57,13 +60,108 @@ namespace JordiAragonZaragoza.SharedKernel.UnitTests.Application.Pipelines
         public async Task TryAuthorizeAsync_WhenValuesHaveSpacesOrEmptyEntries_ShouldTrimAndDiscardThem()
         {
             var authorization = new CapturingAuthorizationService();
-            var sut = new RequestAuthorizationService<MessyAttributeRequest>(authorization);
+            var sut = CreateSut<MessyAttributeRequest>(authorization);
 
             await sut.TryAuthorizeAsync(new MessyAttributeRequest());
 
             var requirement = authorization.Captured.Should().ContainSingle().Subject;
             requirement.AllOfPermissions.Should().BeEquivalentTo("a:x", "b:x");
         }
+
+        [Fact]
+        public async Task TryAuthorizeAsync_WhenSystemInitiatedOnlyAndRunsInAWorker_ShouldSucceed()
+        {
+            var authorization = new CapturingAuthorizationService();
+            var sut = CreateSut<SystemInitiatedRequest>(authorization, CreateExecutionContext(ExecutorType.Worker));
+
+            var result = await sut.TryAuthorizeAsync(new SystemInitiatedRequest());
+
+            result.IsSuccess.Should().BeTrue();
+            authorization.Captured.Should().BeEmpty();
+        }
+
+        [Fact]
+        public async Task TryAuthorizeAsync_WhenSystemInitiatedOnlyAndNotInAWorker_ShouldBeRejected()
+        {
+            var authorization = new CapturingAuthorizationService();
+            var sut = CreateSut<SystemInitiatedRequest>(authorization, CreateExecutionContext(ExecutorType.Service));
+
+            var result = await sut.TryAuthorizeAsync(new SystemInitiatedRequest());
+
+            result.Status.Should().Be(ResultStatus.Forbidden);
+            authorization.Captured.Should().BeEmpty();
+        }
+
+        [Fact]
+        public async Task TryAuthorizeAsync_WhenSystemInitiatedAndAuthorizeAndRunsInAWorker_ShouldSkipUserAuthorization()
+        {
+            var authorization = new CapturingAuthorizationService();
+            var sut = CreateSut<SystemOrAdminRequest>(authorization, CreateExecutionContext(ExecutorType.Worker));
+
+            var result = await sut.TryAuthorizeAsync(new SystemOrAdminRequest());
+
+            result.IsSuccess.Should().BeTrue();
+            authorization.Captured.Should().BeEmpty();
+        }
+
+        [Fact]
+        public async Task TryAuthorizeAsync_WhenSystemInitiatedAndAuthorizeAndNotInAWorker_ShouldEvaluateAuthorize()
+        {
+            var authorization = new CapturingAuthorizationService
+            {
+                AuthorizeResult = Result.Forbidden("Access denied."),
+            };
+            var sut = CreateSut<SystemOrAdminRequest>(authorization, CreateExecutionContext(ExecutorType.Service));
+
+            var result = await sut.TryAuthorizeAsync(new SystemOrAdminRequest());
+
+            // The user path decides: here it denies, so the request is rejected.
+            result.Status.Should().Be(ResultStatus.Forbidden);
+            var requirement = authorization.Captured.Should().ContainSingle().Subject;
+            requirement.AnyOfRoles.Should().BeEquivalentTo("Admin");
+        }
+
+        [Fact]
+        public async Task TryAuthorizeAsync_WhenSystemInitiatedAndAuthorizeAndAuthorizeSucceeds_ShouldSucceed()
+        {
+            var authorization = new CapturingAuthorizationService();
+            var sut = CreateSut<SystemOrAdminRequest>(authorization, CreateExecutionContext(ExecutorType.Service));
+
+            var result = await sut.TryAuthorizeAsync(new SystemOrAdminRequest());
+
+            result.IsSuccess.Should().BeTrue();
+            authorization.Captured.Should().ContainSingle();
+        }
+
+        [Fact]
+        public async Task TryAuthorizeAsync_WhenUserInitiated_ShouldNotCheckTheExecutionOrigin()
+        {
+            var authorization = new CapturingAuthorizationService();
+            var sut = CreateSut<SingleAttributeRequest>(authorization);
+
+            await sut.TryAuthorizeAsync(new SingleAttributeRequest());
+
+            authorization.Captured.Should().ContainSingle();
+        }
+
+        private static RequestAuthorizationService<TRequest> CreateSut<TRequest>(
+            IAuthorizationService authorization,
+            ExecutionContext? executionContext = null)
+            where TRequest : notnull
+            => new(
+                authorization,
+                new FakeExecutionContextService(executionContext),
+                NullLogger<RequestAuthorizationService<TRequest>>.Instance);
+
+        private static ExecutionContext CreateExecutionContext(ExecutorType executorType)
+            => new(
+                ExecutionContext.CreateUserActorId(Guid.NewGuid()),
+                ActorType.User,
+                "test-service",
+                executorType,
+                Guid.NewGuid(),
+                null,
+                new ScopeContext(Guid.NewGuid(), null, null));
 
         [Authorize(Roles = "Admin, Manager", Permissions = "a:x,b:x", Policies = "P1")]
         private sealed record SingleAttributeRequest;
@@ -75,11 +173,37 @@ namespace JordiAragonZaragoza.SharedKernel.UnitTests.Application.Pipelines
         [Authorize(Permissions = " a:x , ,b:x ,")]
         private sealed record MessyAttributeRequest;
 
+        [SystemInitiated]
+        private sealed record SystemInitiatedRequest;
+
+        [SystemInitiated]
+        [Authorize(Roles = "Admin")]
+        private sealed record SystemOrAdminRequest;
+
         private sealed record NoAttributeRequest;
+
+        private sealed class FakeExecutionContextService(ExecutionContext? currentContext) : IExecutionContextService
+        {
+            public ExecutionContext? CurrentContext { get; } = currentContext;
+
+            public void SetExecutionContext(ExecutionContext executionContext)
+            {
+            }
+
+            public void OverrideExecutionContext(ExecutionContext executionContext)
+            {
+            }
+
+            public void ClearExecutionContext()
+            {
+            }
+        }
 
         private sealed class CapturingAuthorizationService : IAuthorizationService
         {
             public IReadOnlyCollection<AuthorizationRequirement> Captured { get; private set; } = [];
+
+            public Result AuthorizeResult { get; init; } = Result.Success();
 
             public Task<Result> ValidateScopeAsync(Guid userId, ScopeContext scope, CancellationToken cancellationToken = default)
                 => Task.FromResult(Result.Success());
@@ -90,7 +214,7 @@ namespace JordiAragonZaragoza.SharedKernel.UnitTests.Application.Pipelines
                 CancellationToken cancellationToken = default)
             {
                 this.Captured = requirements;
-                return Task.FromResult(Result.Success());
+                return Task.FromResult(this.AuthorizeResult);
             }
         }
     }

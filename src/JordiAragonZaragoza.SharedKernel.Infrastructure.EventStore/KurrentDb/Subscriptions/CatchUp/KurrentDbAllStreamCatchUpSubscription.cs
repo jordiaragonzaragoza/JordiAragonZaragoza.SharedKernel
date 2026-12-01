@@ -223,7 +223,10 @@ namespace JordiAragonZaragoza.SharedKernel.Infrastructure.EventStore.KurrentDb.S
                 var checkpointRepository = eventScope.ServiceProvider.GetRequiredService<IRepository<Checkpoint, Guid>>();
 
                 var causationId = resolvedEvent.Event.EventId.ToGuid();
-                var executionContext = metadata?.ToProcessingExecutionContext(causationId);
+                var executionContext = metadata?.ToProcessingExecutionContext(
+                    causationId,
+                    this.serviceIdentityProvider.GetName(),
+                    ExecutorType.Worker);
                 if (executionContext is null)
                 {
                     this.logger.LogDebug(

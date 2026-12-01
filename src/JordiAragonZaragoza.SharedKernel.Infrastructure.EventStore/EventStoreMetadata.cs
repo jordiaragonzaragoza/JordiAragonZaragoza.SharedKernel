@@ -105,7 +105,30 @@ namespace JordiAragonZaragoza.SharedKernel.Infrastructure.EventStore
             && this.CorrelationId != Guid.Empty
             && this.TenantId != Guid.Empty;
 
-        public ExecutionContext? ToProcessingExecutionContext(Guid causationId)
+        /// <summary>
+        /// Rebuilds the execution context to process the event in the CURRENT host: the actor, the correlation
+        /// and the scope are propagated from the original event (who is doing it and for whom), while the executor
+        /// is the one that is actually running the action now (what is doing it), for instance a Worker.
+        /// </summary>
+        /// <param name="causationId">The id of the event that causes the processing.</param>
+        /// <param name="executor">The name of the service that processes the event.</param>
+        /// <param name="executorType">The type of the executor that processes the event.</param>
+        /// <returns>The execution context, or null when the metadata is not valid.</returns>
+        public ExecutionContext? ToProcessingExecutionContext(
+            Guid causationId,
+            string executor,
+            ExecutorType executorType)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(executor);
+            ArgumentNullException.ThrowIfNull(executorType);
+
+            return this.BuildProcessingExecutionContext(causationId, executor, executorType);
+        }
+
+        private ExecutionContext? BuildProcessingExecutionContext(
+            Guid causationId,
+            string? executor,
+            ExecutorType? executorType)
         {
             if (!this.IsValid())
             {
@@ -115,14 +138,15 @@ namespace JordiAragonZaragoza.SharedKernel.Infrastructure.EventStore
             try
             {
                 var actorType = SmartEnum<ActorType, int>.FromName(this.ActorType, ignoreCase: true);
-                var executorType = SmartEnum<ExecutorType, int>.FromName(this.ExecutorType, ignoreCase: true);
+                var resolvedExecutorType = executorType
+                    ?? SmartEnum<ExecutorType, int>.FromName(this.ExecutorType, ignoreCase: true);
                 var scopeContext = new ScopeContext(this.TenantId, this.PartitionId, this.DomainId);
 
                 return new ExecutionContext(
                     this.ActorId,
                     actorType,
-                    this.Executor,
-                    executorType,
+                    executor ?? this.Executor,
+                    resolvedExecutorType,
                     this.CorrelationId,
                     causationId,
                     scopeContext);

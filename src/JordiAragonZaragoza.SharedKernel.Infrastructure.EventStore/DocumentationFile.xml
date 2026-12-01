@@ -27,6 +27,17 @@
             W3C TraceContext propagation fields needed by OpenTelemetry.
             </summary>
         </member>
+        <member name="M:JordiAragonZaragoza.SharedKernel.Infrastructure.EventStore.EventStoreMetadata.ToProcessingExecutionContext(System.Guid,System.String,JordiAragonZaragoza.SharedKernel.Application.Contracts.Interfaces.ExecutorType)">
+            <summary>
+            Rebuilds the execution context to process the event in the CURRENT host: the actor, the correlation
+            and the scope are propagated from the original event (who is doing it and for whom), while the executor
+            is the one that is actually running the action now (what is doing it), for instance a Worker.
+            </summary>
+            <param name="causationId">The id of the event that causes the processing.</param>
+            <param name="executor">The name of the service that processes the event.</param>
+            <param name="executorType">The type of the executor that processes the event.</param>
+            <returns>The execution context, or null when the metadata is not valid.</returns>
+        </member>
         <member name="M:JordiAragonZaragoza.SharedKernel.Infrastructure.EventStore.KurrentDb.Subscriptions.CatchUp.KurrentDbAllStreamCatchUpSubscription.BuildFallbackSystemContext">
             <summary>
             Builds a fallback system execution context for events that lack metadata (e.g., seeds, migrations).
@@ -159,6 +170,17 @@
             </summary>
             <param name="resolvedEvent">The resolved event to check.</param>
             <returns>True if the event is a system event; otherwise false.</returns>
+        </member>
+        <member name="M:JordiAragonZaragoza.SharedKernel.Infrastructure.EventStore.KurrentDb.Subscriptions.Persistent.KurrentDbAllStreamPersistentSubscription.ResolveNakAction(System.Exception)">
+            <summary>
+            Decides what to do with an event whose processing failed. A command dispatched by a reaction that
+            finished with a permanent failure (invalid input, forbidden) can never succeed with the same input:
+            the event is parked at once so it can be inspected. Anything else (infrastructure errors, concurrency
+            conflicts, not found, which may be an ordering race between competing consumers) is retried; the
+            server parks the event automatically after MaxRetryCount attempts.
+            </summary>
+            <param name="exception">The exception that made the processing fail.</param>
+            <returns>The NAK action to send.</returns>
         </member>
         <member name="M:JordiAragonZaragoza.SharedKernel.Infrastructure.EventStore.KurrentDb.Subscriptions.Persistent.KurrentDbAllStreamPersistentSubscription.ConnectToGroupAsync(System.Threading.CancellationToken)">
             <summary>
