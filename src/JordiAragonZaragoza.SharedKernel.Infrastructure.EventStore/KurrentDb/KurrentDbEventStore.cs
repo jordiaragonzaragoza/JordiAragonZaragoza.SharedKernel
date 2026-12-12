@@ -16,12 +16,14 @@ namespace JordiAragonZaragoza.SharedKernel.Infrastructure.EventStore.KurrentDb
     /// <summary>
     /// Event store and unit of work over KurrentDB.
     /// <para>
-    /// This is a unit of work, not a database transaction: the aggregates are buffered in memory and appended when
-    /// the OUTERMOST <see cref="ExecuteInTransactionAsync{TResponse}"/> finishes successfully, so a failure before
-    /// that point leaves nothing written. KurrentDB only guarantees atomicity per stream: the flush appends the
-    /// aggregates one stream after another, so a failure in the middle of the flush (for instance an optimistic
-    /// concurrency conflict on a later stream) leaves the earlier streams written. Whoever retries must therefore be
-    /// idempotent (deterministic event ids and aggregates whose commands are no-ops when already applied).
+    /// The aggregates are buffered in memory and written when the OUTERMOST
+    /// <see cref="ExecuteInTransactionAsync{TResponse}"/> finishes successfully, in ONE atomic multi-stream append:
+    /// either every stream is updated or none is. A failure before the flush (a business rule, a not found) leaves
+    /// nothing written, and so does an optimistic concurrency conflict on any of the streams.
+    /// </para>
+    /// <para>
+    /// What the atomic append does not remove: the event can still be delivered again after a successful flush
+    /// (the acknowledgement may be lost), so the commands dispatched by reactors must be idempotent.
     /// </para>
     /// </summary>
     public class KurrentDbEventStore : IEventStore, IUnitOfWork
@@ -95,11 +97,66 @@ namespace JordiAragonZaragoza.SharedKernel.Infrastructure.EventStore.KurrentDb
             this.pendingChanges.Add(aggregate);
         }
 
+        /// <summary>
+        /// Writes the events of every pending aggregate in a single atomic multi-stream append.
+        /// </summary>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <returns>A task representing the operation.</returns>
         public async Task SaveChangesAsync(CancellationToken cancellationToken = default)
         {
-            foreach (var aggregateToSave in this.pendingChanges)
+            var executionContext = this.executionContextService.CurrentContext;
+            var tenantId = executionContext?.ScopeContext.TenantId;
+
+            var requests = new List<AppendStreamRequest>();
+            var aggregatesToWrite = new List<IEventSourcedAggregateRoot<IEntityId>>();
+            var streamNames = new HashSet<string>(StringComparer.Ordinal);
+
+            // The same instance can be pending more than once (two commands over the same aggregate in one
+            // unit of work): compare by reference, the entities may override Equals by id.
+            foreach (var aggregate in this.pendingChanges.Distinct<IEventSourcedAggregateRoot<IEntityId>>(ReferenceEqualityComparer.Instance))
             {
-                await this.StoreAsync(aggregateToSave, cancellationToken);
+                var events = aggregate.Events
+                    .Select(@event => SerializerHelper.Serialize(@event, executionContext))
+                    .ToArray();
+
+                if (events.Length == 0)
+                {
+                    continue;
+                }
+
+                var streamName = StreamNameMapper.ToStreamId(aggregate.GetType(), aggregate.Id, tenantId);
+
+                // Two instances of the same aggregate loaded in one unit of work would be two writes to one stream
+                // with the same expected revision: a programming error, not something to resolve silently.
+                if (!streamNames.Add(streamName))
+                {
+                    throw new InvalidOperationException(
+                        $"Two instances of the aggregate stream '{streamName}' are pending in the same unit of work.");
+                }
+
+                var expectedState = aggregate.Version is null
+                    ? StreamState.NoStream
+                    : StreamState.StreamRevision((ulong)aggregate.Version);
+
+                foreach (var @event in events)
+                {
+                    this.logger.LogInformation("Persisting event: {Event} for stream: {StreamName}", @event.ToString(), streamName);
+                }
+
+                requests.Add(new AppendStreamRequest(streamName, expectedState, events));
+                aggregatesToWrite.Add(aggregate);
+            }
+
+            if (requests.Count > 0)
+            {
+                // Atomic: every stream is updated or none is. A conflict on any stream (optimistic concurrency)
+                // makes the whole append fail and the exception propagates, so the caller can retry from a clean state.
+                _ = await this.eventStoreClient.MultiStreamAppendAsync(ToAsyncEnumerableAsync(requests), cancellationToken);
+            }
+
+            foreach (var aggregate in aggregatesToWrite)
+            {
+                aggregate.ClearEvents();
             }
 
             this.pendingChanges.Clear();
@@ -117,7 +174,7 @@ namespace JordiAragonZaragoza.SharedKernel.Infrastructure.EventStore.KurrentDb
 
                 // A nested unit of work (the command of a reactor inside the processing of an event) does not
                 // flush: it leaves the pending changes to the outermost one, so every handler of the event is
-                // written together or not at all (apart from the per-stream atomicity limit described above).
+                // written together or not at all.
                 if (this.transactionDepth == 1
                     && response.Status is ResultStatus.Ok or ResultStatus.NoContent or ResultStatus.Created)
                 {
@@ -132,35 +189,14 @@ namespace JordiAragonZaragoza.SharedKernel.Infrastructure.EventStore.KurrentDb
             }
         }
 
-        private async Task StoreAsync(IEventSourcedAggregateRoot<IEntityId> aggregate, CancellationToken cancellationToken)
+        private static async IAsyncEnumerable<AppendStreamRequest> ToAsyncEnumerableAsync(IReadOnlyList<AppendStreamRequest> requests)
         {
-            var executionContext = this.executionContextService.CurrentContext;
-            var events = aggregate.Events.AsEnumerable().Select(@event => SerializerHelper.Serialize(@event, executionContext)).ToArray();
-
-            if (events.Length == 0)
+            foreach (var request in requests)
             {
-                return;
+                yield return request;
             }
 
-            var tenantId = executionContext?.ScopeContext.TenantId;
-            var streamName = StreamNameMapper.ToStreamId(aggregate.GetType(), aggregate.Id, tenantId);
-
-            var expectedState = aggregate.Version is null
-                ? StreamState.NoStream
-                : StreamState.StreamRevision((ulong)aggregate.Version);
-
-            foreach (var @event in events)
-            {
-                this.logger.LogInformation("Persisting event: {Event} for stream: {StreamName}", @event.ToString(), streamName);
-            }
-
-            _ = await this.eventStoreClient.AppendToStreamAsync(
-                streamName,
-                expectedState,
-                events,
-                cancellationToken: cancellationToken);
-
-            aggregate.ClearEvents();
+            await Task.CompletedTask;
         }
     }
 }

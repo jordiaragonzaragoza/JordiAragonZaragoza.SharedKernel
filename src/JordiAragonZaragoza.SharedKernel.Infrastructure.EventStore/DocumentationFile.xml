@@ -42,14 +42,23 @@
             <summary>
             Event store and unit of work over KurrentDB.
             <para>
-            This is a unit of work, not a database transaction: the aggregates are buffered in memory and appended when
-            the OUTERMOST <see cref="M:JordiAragonZaragoza.SharedKernel.Infrastructure.EventStore.KurrentDb.KurrentDbEventStore.ExecuteInTransactionAsync``1(System.Func{System.Threading.Tasks.Task{``0}},System.Threading.CancellationToken)"/> finishes successfully, so a failure before
-            that point leaves nothing written. KurrentDB only guarantees atomicity per stream: the flush appends the
-            aggregates one stream after another, so a failure in the middle of the flush (for instance an optimistic
-            concurrency conflict on a later stream) leaves the earlier streams written. Whoever retries must therefore be
-            idempotent (deterministic event ids and aggregates whose commands are no-ops when already applied).
+            The aggregates are buffered in memory and written when the OUTERMOST
+            <see cref="M:JordiAragonZaragoza.SharedKernel.Infrastructure.EventStore.KurrentDb.KurrentDbEventStore.ExecuteInTransactionAsync``1(System.Func{System.Threading.Tasks.Task{``0}},System.Threading.CancellationToken)"/> finishes successfully, in ONE atomic multi-stream append:
+            either every stream is updated or none is. A failure before the flush (a business rule, a not found) leaves
+            nothing written, and so does an optimistic concurrency conflict on any of the streams.
+            </para>
+            <para>
+            What the atomic append does not remove: the event can still be delivered again after a successful flush
+            (the acknowledgement may be lost), so the commands dispatched by reactors must be idempotent.
             </para>
             </summary>
+        </member>
+        <member name="M:JordiAragonZaragoza.SharedKernel.Infrastructure.EventStore.KurrentDb.KurrentDbEventStore.SaveChangesAsync(System.Threading.CancellationToken)">
+            <summary>
+            Writes the events of every pending aggregate in a single atomic multi-stream append.
+            </summary>
+            <param name="cancellationToken">The cancellation token.</param>
+            <returns>A task representing the operation.</returns>
         </member>
         <member name="M:JordiAragonZaragoza.SharedKernel.Infrastructure.EventStore.KurrentDb.Subscriptions.CatchUp.KurrentDbAllStreamCatchUpSubscription.BuildFallbackSystemContext">
             <summary>
