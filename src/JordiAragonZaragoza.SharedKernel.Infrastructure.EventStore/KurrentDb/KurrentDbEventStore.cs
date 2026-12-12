@@ -1,4 +1,4 @@
-﻿namespace JordiAragonZaragoza.SharedKernel.Infrastructure.EventStore.KurrentDb
+namespace JordiAragonZaragoza.SharedKernel.Infrastructure.EventStore.KurrentDb
 {
     using System;
     using System.Collections.Generic;
@@ -13,6 +13,17 @@
     using JordiAragonZaragoza.SharedKernel.Infrastructure.EventStore.KurrentDb.Serialization;
     using Microsoft.Extensions.Logging;
 
+    /// <summary>
+    /// Event store and unit of work over KurrentDB.
+    /// <para>
+    /// This is a unit of work, not a database transaction: the aggregates are buffered in memory and appended when
+    /// the OUTERMOST <see cref="ExecuteInTransactionAsync{TResponse}"/> finishes successfully, so a failure before
+    /// that point leaves nothing written. KurrentDB only guarantees atomicity per stream: the flush appends the
+    /// aggregates one stream after another, so a failure in the middle of the flush (for instance an optimistic
+    /// concurrency conflict on a later stream) leaves the earlier streams written. Whoever retries must therefore be
+    /// idempotent (deterministic event ids and aggregates whose commands are no-ops when already applied).
+    /// </para>
+    /// </summary>
     public class KurrentDbEventStore : IEventStore, IUnitOfWork
     {
         private readonly List<IEventSourcedAggregateRoot<IEntityId>> pendingChanges = [];
@@ -20,6 +31,10 @@
         private readonly IExecutionContextService executionContextService;
 
         private readonly ILogger<KurrentDbEventStore> logger;
+
+        // Depth of the nested ExecuteInTransactionAsync calls (a reactor wraps the processing of an event and every
+        // command it dispatches opens its own unit of work). Only the outermost one flushes.
+        private int transactionDepth;
 
         public KurrentDbEventStore(
             KurrentDBClient eventStoreClient,
@@ -95,14 +110,26 @@
         {
             ArgumentNullException.ThrowIfNull(operation, nameof(operation));
 
-            var response = await operation();
-
-            if (response.Status is ResultStatus.Ok or ResultStatus.NoContent or ResultStatus.Created)
+            this.transactionDepth++;
+            try
             {
-                await this.SaveChangesAsync(cancellationToken);
-            }
+                var response = await operation();
 
-            return response;
+                // A nested unit of work (the command of a reactor inside the processing of an event) does not
+                // flush: it leaves the pending changes to the outermost one, so every handler of the event is
+                // written together or not at all (apart from the per-stream atomicity limit described above).
+                if (this.transactionDepth == 1
+                    && response.Status is ResultStatus.Ok or ResultStatus.NoContent or ResultStatus.Created)
+                {
+                    await this.SaveChangesAsync(cancellationToken);
+                }
+
+                return response;
+            }
+            finally
+            {
+                this.transactionDepth--;
+            }
         }
 
         private async Task StoreAsync(IEventSourcedAggregateRoot<IEntityId> aggregate, CancellationToken cancellationToken)

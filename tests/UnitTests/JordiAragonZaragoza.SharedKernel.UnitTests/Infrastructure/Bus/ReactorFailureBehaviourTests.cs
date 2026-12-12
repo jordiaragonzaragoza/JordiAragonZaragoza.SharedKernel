@@ -60,13 +60,13 @@ namespace JordiAragonZaragoza.SharedKernel.UnitTests.Infrastructure.Bus
         }
 
         [Theory]
-        [InlineData(ResultStatus.Invalid, true)]
+        [InlineData(ResultStatus.Invalid, false)]
         [InlineData(ResultStatus.Forbidden, true)]
         [InlineData(ResultStatus.Unauthorized, true)]
         [InlineData(ResultStatus.NotFound, false)]
         [InlineData(ResultStatus.Conflict, false)]
         [InlineData(ResultStatus.Error, false)]
-        public void IsPermanent_ShouldBeTrueOnlyForDeterministicFailures(ResultStatus status, bool expected)
+        public void IsPermanent_ShouldBeTrueOnlyForAccessFailures(ResultStatus status, bool expected)
         {
             var exception = new CommandFailedException(nameof(TestCommand), status, ["error"]);
 

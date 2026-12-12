@@ -50,13 +50,12 @@ namespace JordiAragonZaragoza.SharedKernel.Application.Contracts.Exceptions
         public IReadOnlyCollection<string> Errors { get; }
 
         /// <summary>
-        /// Gets a value indicating whether retrying with the same input can never succeed: invalid input
-        /// (validation or business rule) and forbidden or unauthorized access are deterministic.
-        /// Any other status (not found, conflict, error...) may be transient, for instance when the data the
+        /// Gets a value indicating whether retrying with the same input can never succeed: forbidden or unauthorized access are deterministic.
+        /// Any other status (validation, business rule violation, not found, conflict, error...) may be transient, for instance when the data the
         /// reaction needs has not been created or projected yet by another competing consumer.
         /// </summary>
         public bool IsPermanent
-            => this.Status is ResultStatus.Invalid or ResultStatus.Forbidden or ResultStatus.Unauthorized;
+            => this.Status is ResultStatus.Forbidden or ResultStatus.Unauthorized;
 
         private static string BuildMessage(string commandName, ResultStatus status, IEnumerable<string> errors)
             => $"Command {commandName} dispatched by a reactor failed with status {status}: {string.Join("; ", errors ?? [])}";

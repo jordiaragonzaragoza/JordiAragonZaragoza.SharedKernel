@@ -172,7 +172,7 @@ namespace JordiAragonZaragoza.SharedKernel.Infrastructure.EventStore.KurrentDb.S
 
         /// <summary>
         /// Decides what to do with an event whose processing failed. A command dispatched by a reaction that
-        /// finished with a permanent failure (invalid input, forbidden) can never succeed with the same input:
+        /// finished with a permanent failure (forbidden or unauthorized) can never succeed with the same input:
         /// the event is parked at once so it can be inspected. Anything else (infrastructure errors, concurrency
         /// conflicts, not found, which may be an ordering race between competing consumers) is retried; the
         /// server parks the event automatically after MaxRetryCount attempts.
