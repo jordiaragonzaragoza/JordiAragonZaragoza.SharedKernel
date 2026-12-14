@@ -1,4 +1,4 @@
-﻿namespace JordiAragonZaragoza.SharedKernel.Presentation.HttpRestfulApi.Middlewares
+namespace JordiAragonZaragoza.SharedKernel.Presentation.HttpRestfulApi.Middlewares
 {
     using System;
     using System.Collections.Generic;
@@ -44,8 +44,13 @@
             }
 
             var cancellationToken = context.RequestAborted;
-            var correlationId = ResolveCorrelationId(context);
-            var causationId = ResolveCausationId(context);
+
+            // The correlation id is always generated here, never read from the request: it ends up in the logs and in
+            // the metadata of every event of the chain (the audit trail), so a caller must not be able to choose it or
+            // to reuse the one of another flow. It is returned in the x-correlation-id response header so a caller can
+            // quote it. To link a call with an external system, model it as an explicit external reference
+            // (a webhook delivery id in the payload), not as the internal correlation.
+            var correlationId = Guid.CreateVersion7();
             string executor = serviceIdentityProvider.GetName();
 
             var actor = ResolveActor(context, userIdentifierResolver);
@@ -94,13 +99,17 @@
             }))
             {
                 var scopeContext = new ScopeContext(effectiveTenantId, partitionId, domainId);
+
+                // A request that comes through the API is never caused by an event: the causation id is null.
+                // It is not read from the request because it drives the deterministic ids of the events that
+                // the request produces, so it can only be set by the infrastructure of the workers.
                 var executionContext = new ExecutionContext(
                     actorId,
                     actorType,
                     executor,
                     ExecutorType.Service,
                     correlationId,
-                    causationId,
+                    causationId: null,
                     scopeContext);
 
                 // Scope validation only applies to known User actors.
@@ -189,35 +198,6 @@
         private static Guid? ResolveOptionalGuid(HttpContext context, string headerName)
         {
             var header = context.Request.Headers[headerName].FirstOrDefault();
-            return Guid.TryParse(header, out var parsed) && parsed != Guid.Empty ? parsed : null;
-        }
-
-        private static Guid ResolveCorrelationId(HttpContext context)
-        {
-            var header = context.Request.Headers["x-correlation-id"].FirstOrDefault();
-            return Guid.TryParse(header, out var parsed) && parsed != Guid.Empty ? parsed : Guid.CreateVersion7();
-        }
-
-        /// <summary>
-        /// Extracts the causation ID from the x-causation-id header.
-        ///
-        /// The causation ID identifies the specific event or command that directly
-        /// triggered this request — distinct from the correlation ID which tracks
-        /// the entire chain. It is null for direct HTTP requests with no prior event.
-        ///
-        /// Typical usage: a reaction handler forwards the ID of the event it is
-        /// reacting to, allowing the full cause-and-effect graph to be reconstructed
-        /// from the event store.
-        ///
-        /// Example:
-        ///   UserRegisteredEvent.Id = "aaa..."
-        ///   → POST /send-welcome-email
-        ///       x-causation-id: aaa...   (the event that caused this HTTP call)
-        ///       x-correlation-id: bbb... (the same chain correlation).
-        /// </summary>
-        private static Guid? ResolveCausationId(HttpContext context)
-        {
-            var header = context.Request.Headers["x-causation-id"].FirstOrDefault();
             return Guid.TryParse(header, out var parsed) && parsed != Guid.Empty ? parsed : null;
         }
     }

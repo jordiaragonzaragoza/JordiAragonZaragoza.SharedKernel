@@ -60,6 +60,19 @@
             <param name="cancellationToken">The cancellation token.</param>
             <returns>A task representing the operation.</returns>
         </member>
+        <member name="M:JordiAragonZaragoza.SharedKernel.Infrastructure.EventStore.KurrentDb.Serialization.SerializerHelper.Serialize(JordiAragonZaragoza.SharedKernel.Domain.Contracts.Interfaces.IDomainEvent,JordiAragonZaragoza.SharedKernel.Application.Contracts.Interfaces.ExecutionContext,System.Int32)">
+            <summary>
+            Serializes a domain event to the KurrentDB event data.
+            </summary>
+            <param name="event">The domain event.</param>
+            <param name="executionContext">The execution context, stored as the event metadata.</param>
+            <param name="indexInBatch">
+            The position of the event among the events that the aggregate writes in the same append. It only matters for
+            the deterministic id of a caused event: two events of the same type written by the same cause must not
+            share an id.
+            </param>
+            <returns>The event data.</returns>
+        </member>
         <member name="M:JordiAragonZaragoza.SharedKernel.Infrastructure.EventStore.KurrentDb.Subscriptions.CatchUp.KurrentDbAllStreamCatchUpSubscription.BuildFallbackSystemContext">
             <summary>
             Builds a fallback system execution context for events that lack metadata (e.g., seeds, migrations).

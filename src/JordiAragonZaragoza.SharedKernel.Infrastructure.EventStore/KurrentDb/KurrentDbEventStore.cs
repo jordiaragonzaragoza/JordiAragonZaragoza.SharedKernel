@@ -115,8 +115,10 @@ namespace JordiAragonZaragoza.SharedKernel.Infrastructure.EventStore.KurrentDb
             // unit of work): compare by reference, the entities may override Equals by id.
             foreach (var aggregate in this.pendingChanges.Distinct<IEventSourcedAggregateRoot<IEntityId>>(ReferenceEqualityComparer.Instance))
             {
+                // The position of the event inside the batch is part of the deterministic id of a caused event, so
+                // several events of the same type written by the same cause do not share an id.
                 var events = aggregate.Events
-                    .Select(@event => SerializerHelper.Serialize(@event, executionContext))
+                    .Select((@event, index) => SerializerHelper.Serialize(@event, executionContext, index))
                     .ToArray();
 
                 if (events.Length == 0)

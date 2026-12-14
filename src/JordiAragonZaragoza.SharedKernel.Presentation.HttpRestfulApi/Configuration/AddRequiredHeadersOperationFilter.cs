@@ -50,26 +50,6 @@ namespace JordiAragonZaragoza.SharedKernel.Presentation.HttpRestfulApi.Configura
                     Required = false,
                     Schema = new OpenApiSchema { Type = JsonSchemaType.String, Format = "uuid", },
                 });
-
-            operation.Parameters.Add(
-                new OpenApiParameter
-                {
-                    Name = "x-correlation-id",
-                    In = ParameterLocation.Header,
-                    Description = "Correlation ID for tracking related requests (optional). If not provided, a new one will be generated.",
-                    Required = false,
-                    Schema = new OpenApiSchema { Type = JsonSchemaType.String, Format = "uuid", },
-                });
-
-            operation.Parameters.Add(
-                new OpenApiParameter
-                {
-                    Name = "x-causation-id",
-                    In = ParameterLocation.Header,
-                    Description = "Causation ID for event-driven scenarios (optional). Links this request to a prior event.",
-                    Required = false,
-                    Schema = new OpenApiSchema { Type = JsonSchemaType.String, Format = "uuid", },
-                });
         }
     }
 }

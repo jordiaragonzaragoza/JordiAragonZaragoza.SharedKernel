@@ -1,4 +1,4 @@
-﻿namespace JordiAragonZaragoza.SharedKernel.Infrastructure.EventStore.KurrentDb.Serialization
+namespace JordiAragonZaragoza.SharedKernel.Infrastructure.EventStore.KurrentDb.Serialization
 {
     using System;
     using System.Text;
@@ -19,11 +19,22 @@
             NullValueHandling = NullValueHandling.Ignore,
         };
 
-        public static EventData Serialize(IDomainEvent @event, ExecutionContext? executionContext)
+        /// <summary>
+        /// Serializes a domain event to the KurrentDB event data.
+        /// </summary>
+        /// <param name="event">The domain event.</param>
+        /// <param name="executionContext">The execution context, stored as the event metadata.</param>
+        /// <param name="indexInBatch">
+        /// The position of the event among the events that the aggregate writes in the same append. It only matters for
+        /// the deterministic id of a caused event: two events of the same type written by the same cause must not
+        /// share an id.
+        /// </param>
+        /// <returns>The event data.</returns>
+        public static EventData Serialize(IDomainEvent @event, ExecutionContext? executionContext, int indexInBatch = 0)
         {
             ArgumentNullException.ThrowIfNull(@event);
 
-            var eventId = ResolveEventId(@event, executionContext);
+            var eventId = ResolveEventId(@event, executionContext, indexInBatch);
             if (@event is BaseDomainEvent baseDomainEvent && baseDomainEvent.Id != eventId)
             {
                 @event = baseDomainEvent with { Id = eventId };
@@ -67,7 +78,7 @@
             return ((IDomainEvent)domainEvent, eventMetadata);
         }
 
-        private static Guid ResolveEventId(IDomainEvent @event, ExecutionContext? executionContext)
+        private static Guid ResolveEventId(IDomainEvent @event, ExecutionContext? executionContext, int indexInBatch)
         {
             // We only generate a deterministic ID for caused events (side effects).
             // If causationId is null, the event comes from the user's direct intent
@@ -77,12 +88,12 @@
                 return @event.Id;
             }
 
-            // Unique name = event type + causationId as namespace.
-            // This ensures that the same secondary event caused by the same cause
-            // always produces the same eventId → KurrentDB discards it if it already exists.
-            var name = @event.GetType().FullName
-                ?? throw new InvalidOperationException(
-                    $"Cannot determine FullName for event type '{@event.GetType()}'.");
+            // Name = persisted event type + aggregate + position in the batch, with the cause as namespace.
+            // The same execution of the same cause always produces the same ids, so a repeated write with the same
+            // expected revision is recognised by KurrentDB, while two events of the same type written by one cause
+            // (in the same batch or in different aggregates) never share an id: the id of an event is also the
+            // causation of the events that its own reaction produces.
+            var name = $"{EventTypeMapper.Instance.ToName(@event.GetType())}|{@event.AggregateId}|{indexInBatch}";
 
             return GuidHelper.CreateDeterministicGuid(causationId, name);
         }
