@@ -7,6 +7,7 @@ namespace JordiAragonZaragoza.SharedKernel.Infrastructure.EventStore.KurrentDb
     using System.Threading.Tasks;
     using Ardalis.Result;
     using global::KurrentDB.Client;
+    using Grpc.Core;
     using JordiAragonZaragoza.SharedKernel.Application.Contracts.Interfaces;
     using JordiAragonZaragoza.SharedKernel.Contracts.Events;
     using JordiAragonZaragoza.SharedKernel.Domain.Contracts.Interfaces;
@@ -28,6 +29,9 @@ namespace JordiAragonZaragoza.SharedKernel.Infrastructure.EventStore.KurrentDb
     /// </summary>
     public class KurrentDbEventStore : IEventStore, IUnitOfWork
     {
+        // Pause before repeating an append that the server answered with a timeout.
+        private static readonly TimeSpan RetryDelay = TimeSpan.FromMilliseconds(500);
+
         private readonly List<IEventSourcedAggregateRoot<IEntityId>> pendingChanges = [];
         private readonly KurrentDBClient eventStoreClient;
         private readonly IExecutionContextService executionContextService;
@@ -153,7 +157,7 @@ namespace JordiAragonZaragoza.SharedKernel.Infrastructure.EventStore.KurrentDb
             {
                 // Atomic: every stream is updated or none is. A conflict on any stream (optimistic concurrency)
                 // makes the whole append fail and the exception propagates, so the caller can retry from a clean state.
-                _ = await this.eventStoreClient.MultiStreamAppendAsync(ToAsyncEnumerableAsync(requests), cancellationToken);
+                await this.AppendAtomicallyAsync(requests, cancellationToken);
             }
 
             foreach (var aggregate in aggregatesToWrite)
@@ -199,6 +203,30 @@ namespace JordiAragonZaragoza.SharedKernel.Infrastructure.EventStore.KurrentDb
             }
 
             await Task.CompletedTask;
+        }
+
+        // Two consumers that flush the same changes at the same time (a redelivery while the first delivery is still being
+        // processed) send the same event ids with the same expected revisions. The server stores them once, but answers
+        // the second append with a timeout while it waits for the first to commit. A timeout is ambiguous (the commit may
+        // or may not have happened), and repeating the SAME requests is safe: same ids and same expected revisions are
+        // recognised as a repeated write. One repetition is enough: the first append has committed by then.
+        private async Task AppendAtomicallyAsync(List<AppendStreamRequest> requests, CancellationToken cancellationToken)
+        {
+            try
+            {
+                _ = await this.eventStoreClient.MultiStreamAppendAsync(ToAsyncEnumerableAsync(requests), cancellationToken);
+            }
+            catch (RpcException exception) when (exception.StatusCode == StatusCode.DeadlineExceeded)
+            {
+                this.logger.LogWarning(
+                    exception,
+                    "The atomic append of {StreamCount} streams timed out. Repeating it once: it is idempotent.",
+                    requests.Count);
+
+                await Task.Delay(RetryDelay, cancellationToken);
+
+                _ = await this.eventStoreClient.MultiStreamAppendAsync(ToAsyncEnumerableAsync(requests), cancellationToken);
+            }
         }
     }
 }
