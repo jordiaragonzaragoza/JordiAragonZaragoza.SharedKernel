@@ -13,8 +13,6 @@ namespace JordiAragonZaragoza.SharedKernel.UnitTests.Application.Pipelines
     using Microsoft.Extensions.Logging.Abstractions;
     using Xunit;
 
-    using ExecutionContext = JordiAragonZaragoza.SharedKernel.Application.Contracts.Interfaces.ExecutionContext;
-
     public sealed class RequestAuthorizationServiceTests
     {
         [Fact]
@@ -54,6 +52,7 @@ namespace JordiAragonZaragoza.SharedKernel.UnitTests.Application.Pipelines
 
             result.IsSuccess.Should().BeTrue();
             authorization.Captured.Should().BeEmpty();
+            authorization.SystemInitiatedChecks.Should().Be(0);
         }
 
         [Fact]
@@ -72,19 +71,23 @@ namespace JordiAragonZaragoza.SharedKernel.UnitTests.Application.Pipelines
         public async Task TryAuthorizeAsync_WhenSystemInitiatedOnlyAndRunsInAWorker_ShouldSucceed()
         {
             var authorization = new CapturingAuthorizationService();
-            var sut = CreateSut<SystemInitiatedRequest>(authorization, CreateExecutionContext(ExecutorType.Worker));
+            var sut = CreateSut<SystemInitiatedRequest>(authorization);
 
             var result = await sut.TryAuthorizeAsync(new SystemInitiatedRequest());
 
             result.IsSuccess.Should().BeTrue();
+            authorization.SystemInitiatedChecks.Should().Be(1);
             authorization.Captured.Should().BeEmpty();
         }
 
         [Fact]
         public async Task TryAuthorizeAsync_WhenSystemInitiatedOnlyAndNotInAWorker_ShouldBeRejected()
         {
-            var authorization = new CapturingAuthorizationService();
-            var sut = CreateSut<SystemInitiatedRequest>(authorization, CreateExecutionContext(ExecutorType.Service));
+            var authorization = new CapturingAuthorizationService
+            {
+                SystemInitiatedResult = Result.Forbidden("Access denied."),
+            };
+            var sut = CreateSut<SystemInitiatedRequest>(authorization);
 
             var result = await sut.TryAuthorizeAsync(new SystemInitiatedRequest());
 
@@ -96,11 +99,12 @@ namespace JordiAragonZaragoza.SharedKernel.UnitTests.Application.Pipelines
         public async Task TryAuthorizeAsync_WhenSystemInitiatedAndAuthorizeAndRunsInAWorker_ShouldSkipUserAuthorization()
         {
             var authorization = new CapturingAuthorizationService();
-            var sut = CreateSut<SystemOrAdminRequest>(authorization, CreateExecutionContext(ExecutorType.Worker));
+            var sut = CreateSut<SystemOrAdminRequest>(authorization);
 
             var result = await sut.TryAuthorizeAsync(new SystemOrAdminRequest());
 
             result.IsSuccess.Should().BeTrue();
+            authorization.SystemInitiatedChecks.Should().Be(1);
             authorization.Captured.Should().BeEmpty();
         }
 
@@ -109,9 +113,10 @@ namespace JordiAragonZaragoza.SharedKernel.UnitTests.Application.Pipelines
         {
             var authorization = new CapturingAuthorizationService
             {
+                SystemInitiatedResult = Result.Forbidden("Access denied."),
                 AuthorizeResult = Result.Forbidden("Access denied."),
             };
-            var sut = CreateSut<SystemOrAdminRequest>(authorization, CreateExecutionContext(ExecutorType.Service));
+            var sut = CreateSut<SystemOrAdminRequest>(authorization);
 
             var result = await sut.TryAuthorizeAsync(new SystemOrAdminRequest());
 
@@ -124,8 +129,11 @@ namespace JordiAragonZaragoza.SharedKernel.UnitTests.Application.Pipelines
         [Fact]
         public async Task TryAuthorizeAsync_WhenSystemInitiatedAndAuthorizeAndAuthorizeSucceeds_ShouldSucceed()
         {
-            var authorization = new CapturingAuthorizationService();
-            var sut = CreateSut<SystemOrAdminRequest>(authorization, CreateExecutionContext(ExecutorType.Service));
+            var authorization = new CapturingAuthorizationService
+            {
+                SystemInitiatedResult = Result.Forbidden("Access denied."),
+            };
+            var sut = CreateSut<SystemOrAdminRequest>(authorization);
 
             var result = await sut.TryAuthorizeAsync(new SystemOrAdminRequest());
 
@@ -141,27 +149,65 @@ namespace JordiAragonZaragoza.SharedKernel.UnitTests.Application.Pipelines
 
             await sut.TryAuthorizeAsync(new SingleAttributeRequest());
 
-            authorization.Captured.Should().ContainSingle();
+            authorization.SystemInitiatedChecks.Should().Be(0);
         }
 
-        private static RequestAuthorizationService<TRequest> CreateSut<TRequest>(
-            IAuthorizationService authorization,
-            ExecutionContext? executionContext = null)
-            where TRequest : notnull
-            => new(
-                authorization,
-                new FakeExecutionContextService(executionContext),
-                NullLogger<RequestAuthorizationService<TRequest>>.Instance);
+        [Fact]
+        public async Task TryAuthorizeAsync_WhenTheRequestAdministersAccess_ShouldCheckItAfterTheRequirements()
+        {
+            var authorization = new CapturingAuthorizationService();
+            var sut = CreateSut<AdministrationRequest>(authorization);
 
-        private static ExecutionContext CreateExecutionContext(ExecutorType executorType)
-            => new(
-                ExecutionContext.CreateUserActorId(Guid.NewGuid()),
-                ActorType.User,
-                "test-service",
-                executorType,
-                Guid.NewGuid(),
-                null,
-                new ScopeContext(Guid.NewGuid(), null, null));
+            var result = await sut.TryAuthorizeAsync(new AdministrationRequest());
+
+            result.IsSuccess.Should().BeTrue();
+            authorization.Captured.Should().ContainSingle();
+            authorization.AccessAdministrationChecks.Should().Be(1);
+        }
+
+        [Fact]
+        public async Task TryAuthorizeAsync_WhenTheRequirementsFail_ShouldNotCheckTheAccessAdministration()
+        {
+            var authorization = new CapturingAuthorizationService
+            {
+                AuthorizeResult = Result.Forbidden("Access denied."),
+            };
+            var sut = CreateSut<AdministrationRequest>(authorization);
+
+            var result = await sut.TryAuthorizeAsync(new AdministrationRequest());
+
+            result.Status.Should().Be(ResultStatus.Forbidden);
+            authorization.AccessAdministrationChecks.Should().Be(0);
+        }
+
+        [Fact]
+        public async Task TryAuthorizeAsync_WhenTheAccessAdministrationIsDenied_ShouldReturnTheFailure()
+        {
+            var authorization = new CapturingAuthorizationService
+            {
+                AccessAdministrationResult = Result.Forbidden("Access denied."),
+            };
+            var sut = CreateSut<AdministrationRequest>(authorization);
+
+            var result = await sut.TryAuthorizeAsync(new AdministrationRequest());
+
+            result.Status.Should().Be(ResultStatus.Forbidden);
+        }
+
+        [Fact]
+        public async Task TryAuthorizeAsync_WhenTheRequestDoesNotAdministerAccess_ShouldNotCheckIt()
+        {
+            var authorization = new CapturingAuthorizationService();
+            var sut = CreateSut<SingleAttributeRequest>(authorization);
+
+            await sut.TryAuthorizeAsync(new SingleAttributeRequest());
+
+            authorization.AccessAdministrationChecks.Should().Be(0);
+        }
+
+        private static RequestAuthorizationService<TRequest> CreateSut<TRequest>(IAuthorizationService authorization)
+            where TRequest : notnull
+            => new(authorization, NullLogger<RequestAuthorizationService<TRequest>>.Instance);
 
         [Authorize(Roles = "Admin, Manager", Permissions = "a:x,b:x", Policies = "P1")]
         private sealed record SingleAttributeRequest;
@@ -180,30 +226,31 @@ namespace JordiAragonZaragoza.SharedKernel.UnitTests.Application.Pipelines
         [Authorize(Roles = "Admin")]
         private sealed record SystemOrAdminRequest;
 
-        private sealed record NoAttributeRequest;
-
-        private sealed class FakeExecutionContextService(ExecutionContext? currentContext) : IExecutionContextService
+        [Authorize(Roles = "Admin")]
+        private sealed record AdministrationRequest : IAccessAdministrationRequest
         {
-            public ExecutionContext? CurrentContext { get; } = currentContext;
+            public ScopeContext? TargetScope => null;
 
-            public void SetExecutionContext(ExecutionContext executionContext)
-            {
-            }
+            public IReadOnlyCollection<string> RolesToGrant => [];
 
-            public void OverrideExecutionContext(ExecutionContext executionContext)
-            {
-            }
-
-            public void ClearExecutionContext()
-            {
-            }
+            public IReadOnlyCollection<string> PermissionsToGrant => [];
         }
+
+        private sealed record NoAttributeRequest;
 
         private sealed class CapturingAuthorizationService : IAuthorizationService
         {
             public IReadOnlyCollection<AuthorizationRequirement> Captured { get; private set; } = [];
 
+            public int SystemInitiatedChecks { get; private set; }
+
+            public Result SystemInitiatedResult { get; init; } = Result.Success();
+
             public Result AuthorizeResult { get; init; } = Result.Success();
+
+            public int AccessAdministrationChecks { get; private set; }
+
+            public Result AccessAdministrationResult { get; init; } = Result.Success();
 
             public Task<Result> ValidateScopeAsync(Guid userId, ScopeContext scope, CancellationToken cancellationToken = default)
                 => Task.FromResult(Result.Success());
@@ -215,6 +262,20 @@ namespace JordiAragonZaragoza.SharedKernel.UnitTests.Application.Pipelines
             {
                 this.Captured = requirements;
                 return Task.FromResult(this.AuthorizeResult);
+            }
+
+            public Task<Result> AuthorizeAccessAdministrationAsync(
+                IAccessAdministrationRequest request,
+                CancellationToken cancellationToken = default)
+            {
+                this.AccessAdministrationChecks++;
+                return Task.FromResult(this.AccessAdministrationResult);
+            }
+
+            public Task<Result> AuthorizeSystemInitiatedAsync(CancellationToken cancellationToken = default)
+            {
+                this.SystemInitiatedChecks++;
+                return Task.FromResult(this.SystemInitiatedResult);
             }
         }
     }

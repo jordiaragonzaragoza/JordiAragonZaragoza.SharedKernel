@@ -82,13 +82,6 @@
             so "a, b" means the same as "a,b" (a leading space would never match).
             </summary>
         </member>
-        <member name="M:JordiAragonZaragoza.SharedKernel.Application.Pipelines.RequestAuthorizationService`1.AuthorizeSystemInitiated">
-            <summary>
-            Authorizes the execution of an operation marked as [SystemInitiated]: it is only allowed when it
-            runs inside a worker (executor type Worker), never when it comes from an API request.
-            </summary>
-            <returns>Success when the operation runs inside a worker; Forbidden otherwise.</returns>
-        </member>
         <member name="T:JordiAragonZaragoza.SharedKernel.Application.Pipelines.RequestCachingService">
             <summary>
             ⚠️ Warning:. DO NOT USE WHEN USING EVENT SOURCING, AS IT CAN CAUSE INCONSISTENCIES.

@@ -15,18 +15,13 @@ namespace JordiAragonZaragoza.SharedKernel.Application.Pipelines
         where TRequest : notnull
     {
         private readonly IAuthorizationService authorizationService;
-        private readonly IExecutionContextService executionContextService;
-
         private readonly ILogger<RequestAuthorizationService<TRequest>> logger;
 
         public RequestAuthorizationService(
             IAuthorizationService authorizationService,
-            IExecutionContextService executionContextService,
             ILogger<RequestAuthorizationService<TRequest>> logger)
         {
             this.authorizationService = authorizationService ?? throw new ArgumentNullException(nameof(authorizationService));
-            this.executionContextService = executionContextService ?? throw new ArgumentNullException(nameof(executionContextService));
-
             this.logger = logger ?? throw new ArgumentNullException(nameof(logger));
         }
 
@@ -41,7 +36,7 @@ namespace JordiAragonZaragoza.SharedKernel.Application.Pipelines
             // satisfied. Alone, the command is system only.
             if (requestType.IsDefined(typeof(SystemInitiatedAttribute), inherit: true))
             {
-                var systemResult = this.AuthorizeSystemInitiated();
+                var systemResult = await this.authorizationService.AuthorizeSystemInitiatedAsync(cancellationToken);
                 if (systemResult.IsSuccess)
                 {
                     return systemResult;
@@ -57,30 +52,43 @@ namespace JordiAragonZaragoza.SharedKernel.Application.Pipelines
                 }
             }
 
-            if (authorizationAttributes.Count == 0)
+            if (authorizationAttributes.Count > 0)
             {
-                // TODO: consider whether this should be a failure instead, to avoid accidentally leaving commands unprotected.
-                return Result.Success();
+                // One requirement per attribute: the grouping must be preserved so that the roles
+                // of one attribute are alternatives (OR) while the attributes are cumulative (AND).
+                var requirements = authorizationAttributes
+                    .Select(attribute => new AuthorizationRequirement(
+                        Split(attribute.Roles),
+                        Split(attribute.Permissions),
+                        Split(attribute.Policies)))
+                    .ToList()
+                    .AsReadOnly();
+
+                Guid? resourceId = request is IPolicyResourceRequest resourceRequest
+                    ? resourceRequest.ResourceId
+                    : null;
+
+                var requirementsResult = await this.authorizationService.AuthorizeAsync(
+                    requirements,
+                    resourceId,
+                    cancellationToken);
+
+                if (!requirementsResult.IsSuccess)
+                {
+                    return requirementsResult;
+                }
             }
 
-            // One requirement per attribute: the grouping must be preserved so that the roles
-            // of one attribute are alternatives (OR) while the attributes are cumulative (AND).
-            var requirements = authorizationAttributes
-                .Select(attribute => new AuthorizationRequirement(
-                    Split(attribute.Roles),
-                    Split(attribute.Permissions),
-                    Split(attribute.Policies)))
-                .ToList()
-                .AsReadOnly();
+            // A request that administers access is also checked against the scope it acts on and what it grants.
+            // It comes after the requirements: whoever is not even allowed to try it does not get to this point.
+            if (request is IAccessAdministrationRequest accessAdministrationRequest)
+            {
+                return await this.authorizationService.AuthorizeAccessAdministrationAsync(
+                    accessAdministrationRequest,
+                    cancellationToken);
+            }
 
-            Guid? resourceId = request is IPolicyResourceRequest resourceRequest
-                ? resourceRequest.ResourceId
-                : null;
-
-            return await this.authorizationService.AuthorizeAsync(
-                requirements,
-                resourceId,
-                cancellationToken);
+            return Result.Success();
         }
 
         /// <summary>
@@ -92,37 +100,5 @@ namespace JordiAragonZaragoza.SharedKernel.Application.Pipelines
                 .Distinct(StringComparer.Ordinal)
                 .ToList()
                 .AsReadOnly();
-
-        /// <summary>
-        /// Authorizes the execution of an operation marked as [SystemInitiated]: it is only allowed when it
-        /// runs inside a worker (executor type Worker), never when it comes from an API request.
-        /// </summary>
-        /// <returns>Success when the operation runs inside a worker; Forbidden otherwise.</returns>
-        private Result AuthorizeSystemInitiated()
-        {
-            var currentContext = this.executionContextService.CurrentContext;
-            if (currentContext is null)
-            {
-                return Result.Unauthorized("No execution context.");
-            }
-
-            // The executor type is set by the infrastructure (the API middleware always uses Service,
-            // the workers use Worker); it never comes from client input. The actor is irrelevant here:
-            // a reactor propagates the actor of the original event (usually a user).
-            // Not running inside a worker is an expected outcome when the command also declares [Authorize]
-            // (a user takes that path), so it is only logged at debug level: the caller decides whether it is a denial.
-            if (currentContext.ExecutorType != ExecutorType.Worker)
-            {
-                this.logger.LogDebug(
-                    "Actor {ActorId} is not running inside a worker (executor {Executor} of type {ExecutorType}): the system-initiated path does not apply.",
-                    currentContext.ActorId,
-                    currentContext.Executor,
-                    currentContext.ExecutorType.Name);
-
-                return Result.Forbidden("Access denied.");
-            }
-
-            return Result.Success();
-        }
     }
 }

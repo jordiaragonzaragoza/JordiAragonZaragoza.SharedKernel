@@ -101,6 +101,31 @@
             that is executing the action as part of a manual operation by an administrator or developer.
             </summary>
         </member>
+        <member name="T:JordiAragonZaragoza.SharedKernel.Application.Contracts.Interfaces.IAccessAdministrationRequest">
+            <summary>
+            A request that changes who can do what over a scope (grant or revoke access, assign or remove roles and
+            permissions). Passing the [Authorize] requirements is not enough for them: the scope they act on and what they
+            grant must stay within what the caller can administer (see
+            <see cref="M:JordiAragonZaragoza.SharedKernel.Application.Contracts.Interfaces.IAuthorizationService.AuthorizeAccessAdministrationAsync(JordiAragonZaragoza.SharedKernel.Application.Contracts.Interfaces.IAccessAdministrationRequest,System.Threading.CancellationToken)"/>), otherwise an administrator of one cinema
+            could grant themselves access over the whole tenant.
+            </summary>
+        </member>
+        <member name="P:JordiAragonZaragoza.SharedKernel.Application.Contracts.Interfaces.IAccessAdministrationRequest.TargetScope">
+            <summary>
+            Gets the scope (tenant, partition, domain) whose access is changed.
+            Null means every scope of the tenant of the request (for instance removing a user altogether).
+            </summary>
+        </member>
+        <member name="P:JordiAragonZaragoza.SharedKernel.Application.Contracts.Interfaces.IAccessAdministrationRequest.RolesToGrant">
+            <summary>
+            Gets the roles that the request gives. Empty when it only takes access away.
+            </summary>
+        </member>
+        <member name="P:JordiAragonZaragoza.SharedKernel.Application.Contracts.Interfaces.IAccessAdministrationRequest.PermissionsToGrant">
+            <summary>
+            Gets the permissions that the request gives. Empty when it only takes access away.
+            </summary>
+        </member>
         <member name="T:JordiAragonZaragoza.SharedKernel.Application.Contracts.Interfaces.IAuthorizationPolicy">
             <summary>
             A single named authorization policy. Implementations live in the
@@ -128,6 +153,24 @@
             <param name="resourceId">The resource the request refers to, used by policies.</param>
             <param name="cancellationToken">A cancellation token.</param>
             <returns>Success when every requirement is satisfied; otherwise the failing result.</returns>
+        </member>
+        <member name="M:JordiAragonZaragoza.SharedKernel.Application.Contracts.Interfaces.IAuthorizationService.AuthorizeSystemInitiatedAsync(System.Threading.CancellationToken)">
+            <summary>
+            Authorizes the execution of an operation marked as [SystemInitiated]: it is only allowed when it
+            runs inside a worker (executor type Worker), never when it comes from an API request.
+            </summary>
+            <param name="cancellationToken">A cancellation token.</param>
+            <returns>Success when the operation runs inside a worker; Forbidden otherwise.</returns>
+        </member>
+        <member name="M:JordiAragonZaragoza.SharedKernel.Application.Contracts.Interfaces.IAuthorizationService.AuthorizeAccessAdministrationAsync(JordiAragonZaragoza.SharedKernel.Application.Contracts.Interfaces.IAccessAdministrationRequest,System.Threading.CancellationToken)">
+            <summary>
+            Authorizes a request that administers access: the scope it acts on must be inside the scope of the request
+            (the one the caller operates in), and the roles and permissions that it grants must be ones that the caller
+            is allowed to delegate. It is evaluated after the [Authorize] requirements.
+            </summary>
+            <param name="request">The request that administers access.</param>
+            <param name="cancellationToken">A cancellation token.</param>
+            <returns>Success when the caller can administer it; Forbidden otherwise.</returns>
         </member>
         <member name="T:JordiAragonZaragoza.SharedKernel.Application.Contracts.Interfaces.IBaseCommand">
             <summary>
