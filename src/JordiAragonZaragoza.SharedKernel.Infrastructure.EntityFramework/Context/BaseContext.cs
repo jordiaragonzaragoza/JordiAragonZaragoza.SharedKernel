@@ -4,7 +4,7 @@
     using Microsoft.EntityFrameworkCore;
     using Microsoft.Extensions.Hosting;
     using Microsoft.Extensions.Logging;
-    using SmartEnum.EFCore;
+    using Ardalis.SmartEnum.EFCore;
 
     public abstract class BaseContext : DbContext
     {

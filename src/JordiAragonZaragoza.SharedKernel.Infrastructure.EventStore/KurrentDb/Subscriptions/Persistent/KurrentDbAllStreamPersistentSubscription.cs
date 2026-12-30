@@ -167,7 +167,7 @@ namespace JordiAragonZaragoza.SharedKernel.Infrastructure.EventStore.KurrentDb.S
         /// <returns>True if the event is a system event; otherwise false.</returns>
         private static bool IsSystemEvent(ResolvedEvent resolvedEvent)
         {
-            return resolvedEvent.Event.EventType.StartsWith('$');
+            return resolvedEvent.Event.EventType.StartsWith('$', StringComparison.Ordinal);
         }
 
         /// <summary>

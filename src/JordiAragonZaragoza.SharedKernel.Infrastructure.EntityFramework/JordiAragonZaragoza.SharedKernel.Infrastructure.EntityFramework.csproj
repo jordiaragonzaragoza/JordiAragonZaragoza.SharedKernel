@@ -8,7 +8,6 @@
 	<ItemGroup>
 		<PackageReference Include="Ardalis.SmartEnum.EFCore" />
 		<PackageReference Include="Ardalis.Specification.EntityFrameworkCore" />
-		<PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" />
 		<PackageReference Include="Microsoft.Extensions.Logging.Console" />
 	</ItemGroup>
 	<ItemGroup>
